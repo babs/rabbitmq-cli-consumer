@@ -32,7 +32,7 @@ func TestCreateLoggerWriter(t *testing.T) {
 			if err != nil {
 				t.Error(err)
 			}
-			defer f.Close()
+			defer func() { _ = f.Close() }()
 			defer syscall.Unlink(f.Name())
 
 			w.Write([]byte(test.name))

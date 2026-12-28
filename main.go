@@ -196,7 +196,7 @@ func Action(ctx context.Context, c *cli.Command) error {
 	if err != nil {
 		return err
 	}
-	defer client.Close()
+	defer func() { _ = client.Close() }()
 
 	errs := make(chan error)
 

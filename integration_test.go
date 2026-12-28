@@ -129,8 +129,8 @@ var noDeclareTests = []struct {
 
 func TestEndToEnd(t *testing.T) {
 	conn, ch := prepare(t)
-	defer conn.Close()
-	defer ch.Close()
+	defer func() { _ = conn.Close() }()
+	defer func() { _ = ch.Close() }()
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -184,8 +184,8 @@ func TestConnectionClose(t *testing.T) {
 			cmd, stdout, _ := startConsumer(t, []string{}, args...)
 			waitForOutput(t, stdout, "Waiting for messages...")
 
-			conn.Close()
-			ch.Close()
+			_ = conn.Close()
+			_ = ch.Close()
 
 			stop := exec.Command("docker", append([]string{"compose"}, test.closeArgs...)...)
 			if err := stop.Run(); err != nil {
@@ -327,8 +327,8 @@ func waitForOutput(t *testing.T, buf *bytes.Buffer, expect string) {
 // forever.
 func TestQuorumQueue(t *testing.T) {
 	conn, ch := prepare(t)
-	defer conn.Close()
-	defer ch.Close()
+	defer func() { _ = conn.Close() }()
+	defer func() { _ = ch.Close() }()
 	declareQueue(t, ch, "failed", nil)
 
 	cmd, stdout, stderr := startConsumer(t, []string{}, "-V", "-no-datetime", "-e", "false", "-c", "fixtures/quorum.conf")

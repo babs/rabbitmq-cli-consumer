@@ -32,7 +32,7 @@ func TestHelperProcess(t *testing.T) {
 	if err != nil {
 		log.Fatalf("failed to open output file: %v\n", err)
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 
 	writeLine(f, []byte("Got executed"))
 
@@ -91,7 +91,7 @@ func payloadArgument(comp bool, args []string) ([]byte, []byte, error) {
 
 func payloadPipe() ([]byte, []byte, error) {
 	pipe := os.NewFile(3, "/proc/self/fd/3")
-	defer pipe.Close()
+	defer func() { _ = pipe.Close() }()
 	first, err := io.ReadAll(pipe)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to read metadata from pipe: %v", err)
@@ -124,7 +124,7 @@ func decode(body []byte, comp bool) ([]byte, error) {
 		if err != nil {
 			return nil, fmt.Errorf("failed to create zlib reader: %v", err)
 		}
-		defer zr.Close()
+		defer func() { _ = zr.Close() }()
 		r = zr
 	}
 
