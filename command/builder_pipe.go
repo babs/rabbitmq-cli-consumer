@@ -39,7 +39,7 @@ func (b *PipeBuilder) GetCommand(p delivery.Properties, d delivery.Info, body []
 
 	// The pipe has a limited capacity. Write in the background as the command, which reads the data, is not started yet.
 	go func() {
-		defer w.Close()
+		defer func() { _ = w.Close() }()
 		// Fails if the command ends without reading the metadata, which is fine.
 		_, _ = w.Write(meta)
 	}()

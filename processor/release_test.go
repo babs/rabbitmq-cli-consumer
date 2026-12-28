@@ -16,7 +16,7 @@ func TestProcess_ClosesExtraFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer w.Close()
+	defer func() { _ = w.Close() }()
 	cmd := testCommand("exit", true, "0")
 	cmd.ExtraFiles = []*os.File{r}
 

@@ -51,7 +51,7 @@ func TestCommandLine(t *testing.T) {
 				}
 				assert.Equal(t, test.args, args)
 				for _, f := range cmd.ExtraFiles {
-					f.Close()
+					_ = f.Close()
 				}
 			})
 		}

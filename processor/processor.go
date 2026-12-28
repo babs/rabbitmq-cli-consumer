@@ -112,6 +112,6 @@ func exitCode(err error) int {
 // and the metadata writer would be stuck if the command did not read its input.
 func closeExtraFiles(cmd *exec.Cmd) {
 	for _, f := range cmd.ExtraFiles {
-		f.Close()
+		_ = f.Close()
 	}
 }

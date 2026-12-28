@@ -73,7 +73,7 @@ func TestPipeBuilder_LargeMetadata(t *testing.T) {
 		if f == nil {
 			return
 		}
-		defer f.Close()
+		defer func() { _ = f.Close() }()
 		var metadata struct {
 			Properties delivery.Properties `json:"properties"`
 		}
