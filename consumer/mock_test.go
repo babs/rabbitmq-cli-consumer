@@ -1,10 +1,12 @@
 package consumer_test
 
 import (
+	"sync"
+
 	"github.com/babs/rabbitmq-cli-consumer/consumer"
 	"github.com/babs/rabbitmq-cli-consumer/delivery"
 	"github.com/babs/rabbitmq-cli-consumer/processor"
-	"github.com/streadway/amqp"
+	amqp "github.com/rabbitmq/amqp091-go"
 	"github.com/stretchr/testify/mock"
 )
 
@@ -28,6 +30,7 @@ func (t *TestConnection) Channel() (*amqp.Channel, error) {
 type TestChannel struct {
 	consumer.Channel
 	mock.Mock
+	mu          sync.Mutex
 	notifyClose chan *amqp.Error
 }
 
@@ -38,13 +41,18 @@ func (t *TestChannel) ExchangeDeclare(name, kind string, durable, autoDelete, in
 }
 
 func (t *TestChannel) NotifyClose(c chan *amqp.Error) chan *amqp.Error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	t.notifyClose = c
 	return c
 }
 
 func (t *TestChannel) TriggerNotifyClose(reason string) bool {
-	if t.notifyClose != nil {
-		t.notifyClose <- &amqp.Error{
+	t.mu.Lock()
+	c := t.notifyClose
+	t.mu.Unlock()
+	if c != nil {
+		c <- &amqp.Error{
 			Reason: reason,
 			Code:   320,
 		}

@@ -4,19 +4,18 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/ioutil"
 	"os"
 	"os/exec"
 	"strconv"
 	"testing"
 
-	"github.com/bketelsen/logr"
-	log "github.com/corvus-ch/logr/buffered"
 	"github.com/babs/rabbitmq-cli-consumer/command"
 	"github.com/babs/rabbitmq-cli-consumer/delivery"
-	"github.com/sebdah/goldie"
+	"github.com/babs/rabbitmq-cli-consumer/internal/logtest"
+	"github.com/sebdah/goldie/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
+	"log/slog"
 )
 
 var execCommandRunTests = []struct {
@@ -44,11 +43,11 @@ var execCommandRunTests = []struct {
 func TestProcessor_Run(t *testing.T) {
 	for _, test := range execCommandRunTests {
 		t.Run(test.name, func(t *testing.T) {
-			l := log.New(0)
-			p := processor{log: l, cmd: test.cmd}
+			l := logtest.New()
+			p := processor{log: l.Logger, cmd: test.cmd}
 
 			assert.Equal(t, p.run(), test.code)
-			goldie.Assert(t, t.Name(), l.Buf().Bytes())
+			goldie.New(t, goldie.WithFixtureDir("fixtures")).Assert(t, t.Name(), []byte(l.String()))
 		})
 	}
 }
@@ -92,7 +91,7 @@ func testProcessing(t *testing.T, name string, setup func(t *testing.T, a *TestA
 		a := new(TestAcknowledger)
 		b := new(TestBuilder)
 		d := new(TestDelivery)
-		p := New(b, a, log.New(0))
+		p := New(b, a, logtest.Discard())
 
 		d.On("Body").Return(body)
 		d.On("Properties").Return(pr)
@@ -116,8 +115,8 @@ func testCommand(command string, capture bool, args ...string) *exec.Cmd {
 	cmd := exec.Command(os.Args[0], cs...)
 	cmd.Env = append(os.Environ(), "GO_WANT_HELPER_PROCESS=1")
 	if capture {
-		cmd.Stdout = ioutil.Discard
-		cmd.Stderr = ioutil.Discard
+		cmd.Stdout = io.Discard
+		cmd.Stderr = io.Discard
 	}
 
 	return cmd
@@ -185,7 +184,7 @@ type TestBuilder struct {
 	mock.Mock
 }
 
-func (b *TestBuilder) SetLogger(l logr.Logger) {
+func (b *TestBuilder) SetLogger(l *slog.Logger) {
 	b.Called(l)
 }
 func (b *TestBuilder) SetOutputWriter(w io.Writer) {
@@ -197,8 +196,8 @@ func (b *TestBuilder) SetErrorWriter(lw io.Writer) {
 func (b *TestBuilder) SetCaptureOutput(capture bool) {
 	b.Called(capture)
 }
-func (b *TestBuilder) SetCommand(cmd string) {
-	b.Called(cmd)
+func (b *TestBuilder) SetCommand(cmd string) error {
+	return b.Called(cmd).Error(0)
 }
 
 func (b *TestBuilder) GetCommand(p delivery.Properties, d delivery.Info, body []byte) (*exec.Cmd, error) {

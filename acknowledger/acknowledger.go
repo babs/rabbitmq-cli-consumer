@@ -36,5 +36,5 @@ func NewFromConfig(cfg *config.Config) Acknowledger {
 		return &Strict{}
 	}
 
-	return &Default{cfg.RabbitMq.Onfailure}
+	return &Default{OnFailure: cfg.OnFailure()}
 }

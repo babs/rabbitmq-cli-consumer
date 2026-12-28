@@ -17,6 +17,11 @@ func (e CreateCommandError) Error() string {
 	return fmt.Sprintf("failed to register a consumer: %v", e.err)
 }
 
+// Unwrap returns the cause of the error.
+func (e CreateCommandError) Unwrap() error {
+	return e.err
+}
+
 // NewAcknowledgmentError creates a new AcknowledgmentError from the given error.
 func NewAcknowledgmentError(err error) error {
 	return &AcknowledgmentError{err}
@@ -30,4 +35,9 @@ type AcknowledgmentError struct {
 // Error is part of the error builtin.
 func (e AcknowledgmentError) Error() string {
 	return fmt.Sprintf("failed to aknowledge message: %v", e.err)
+}
+
+// Unwrap returns the cause of the error.
+func (e AcknowledgmentError) Unwrap() error {
+	return e.err
 }

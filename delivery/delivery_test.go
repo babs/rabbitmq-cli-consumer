@@ -5,8 +5,8 @@ import (
 	"testing"
 
 	"github.com/babs/rabbitmq-cli-consumer/delivery"
-	"github.com/magiconair/properties/assert"
-	"github.com/streadway/amqp"
+	amqp "github.com/rabbitmq/amqp091-go"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 )
 
@@ -106,19 +106,19 @@ type TestAcknowledger struct {
 	mock.Mock
 }
 
-func (t TestAcknowledger) Ack(tag uint64, multiple bool) error {
+func (t *TestAcknowledger) Ack(tag uint64, multiple bool) error {
 	argstT := t.Called(tag, multiple)
 
 	return argstT.Error(0)
 }
 
-func (t TestAcknowledger) Nack(tag uint64, multiple bool, requeue bool) error {
+func (t *TestAcknowledger) Nack(tag uint64, multiple bool, requeue bool) error {
 	argstT := t.Called(tag, multiple, requeue)
 
 	return argstT.Error(0)
 }
 
-func (t TestAcknowledger) Reject(tag uint64, requeue bool) error {
+func (t *TestAcknowledger) Reject(tag uint64, requeue bool) error {
 	argstT := t.Called(tag, requeue)
 
 	return argstT.Error(0)

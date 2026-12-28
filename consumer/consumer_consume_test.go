@@ -6,11 +6,11 @@ import (
 	"testing"
 	"time"
 
-	log "github.com/corvus-ch/logr/buffered"
 	"github.com/babs/rabbitmq-cli-consumer/consumer"
 	"github.com/babs/rabbitmq-cli-consumer/delivery"
+	"github.com/babs/rabbitmq-cli-consumer/internal/logtest"
 	"github.com/babs/rabbitmq-cli-consumer/processor"
-	"github.com/streadway/amqp"
+	amqp "github.com/rabbitmq/amqp091-go"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -63,8 +63,8 @@ func newConsumeTest(name, output string, count uint64, cancelCount int, setup se
 
 func (ct *consumeTest) Run(t *testing.T) {
 	exp := ct.Setup(t, ct)
-	l := log.New(0)
-	c := consumer.New(nil, ct.ch, ct.p, l)
+	l := logtest.New()
+	c := consumer.New(nil, ct.ch, ct.p, l.Logger)
 	c.Queue = t.Name()
 	c.Tag = ct.Tag
 	ctx, cancel := context.WithCancel(context.Background())
@@ -73,7 +73,7 @@ func (ct *consumeTest) Run(t *testing.T) {
 	}()
 	go ct.produce(cancel)
 	assert.Equal(t, exp, <-ct.done)
-	assert.Equal(t, ct.Output, l.Buf().String())
+	assert.Equal(t, ct.Output, l.String())
 	ct.ch.AssertExpectations(t)
 	ct.p.AssertExpectations(t)
 	ct.a.AssertExpectations(t)
@@ -122,7 +122,7 @@ var consumeTests = []*consumeTest{
 			ct.ch.On("Consume", t.Name(), "ctag", false, false, false, false, nilAmqpTable).
 				Once().
 				Return(nil, fmt.Errorf("consume error"))
-			return fmt.Errorf("failed to register a consumer: consume error")
+			return fmt.Errorf("failed to register a consumer: %w", fmt.Errorf("consume error"))
 		},
 	),
 	newSimpleConsumeTest(
@@ -173,7 +173,7 @@ func TestConsumer_Consume_NotifyClose(t *testing.T) {
 	ch := new(TestChannel)
 	d := make(chan amqp.Delivery)
 	done := make(chan error)
-	l := log.New(0)
+	l := logtest.Discard()
 
 	ch.On("Consume", "", "", false, false, false, false, nilAmqpTable).Once().Return(d, nil)
 

@@ -1,6 +1,10 @@
 package command_test
 
 import (
+	"bytes"
+	"compress/zlib"
+	"encoding/base64"
+	"io"
 	"os"
 	"strings"
 	"testing"
@@ -68,7 +72,13 @@ func TestArgumentBuilder_GetCommand(t *testing.T) {
 				WithMetadata: test.withMetadata,
 			}, test.name, test.capture)
 			cmd := createAndAssertCommand(t, b, []byte(test.name))
-			assert.Equal(t, append(strings.Split(test.name, " "), test.arg), cmd.Args)
+			args := cmd.Args
+			if test.compressed {
+				// The compressed bytes differ between Go versions, only the content is stable.
+				last := len(args) - 1
+				args[last], test.arg = inflate(t, args[last]), inflate(t, test.arg)
+			}
+			assert.Equal(t, append(strings.Split(test.name, " "), test.arg), args)
 			assert.Nil(t, cmd.Stdin)
 			assert.Nil(t, cmd.ExtraFiles)
 			assert.Equal(t, os.Environ(), cmd.Env)
@@ -76,4 +86,18 @@ func TestArgumentBuilder_GetCommand(t *testing.T) {
 			assertWriter(t, eb, cmd.Stderr, test.capture)
 		})
 	}
+}
+
+func inflate(t *testing.T, arg string) string {
+	t.Helper()
+	r, err := zlib.NewReader(base64.NewDecoder(base64.StdEncoding, bytes.NewBufferString(arg)))
+	if err != nil {
+		t.Fatalf("failed to create zlib reader: %v", err)
+	}
+	b, err := io.ReadAll(r)
+	if err != nil {
+		t.Fatalf("failed to inflate argument: %v", err)
+	}
+
+	return string(b)
 }

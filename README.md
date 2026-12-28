@@ -21,29 +21,18 @@ Binaries can be found at: https://github.com/babs/rabbitmq-cli-consumer/releases
 
 This section assumes you're familiar with the Go language.
 
-Use <code>go get</code> to get the source local:
+Go 1.26 or newer is required. To install the latest version:
 
 ```bash
-$ go get github.com/babs/rabbitmq-cli-consumer
+go install github.com/babs/rabbitmq-cli-consumer@latest
 ```
 
-Change to the directory, e.g.:
+To build from source:
 
 ```bash
-$ cd $GOPATH/src/github.com/babs/rabbitmq-cli-consumer
-```
-
-Get the dependencies:
-
-```bash
-$ go get ./...
-```
-
-Then build and/or install:
-
-```bash
-$ go build
-$ go install
+git clone https://github.com/babs/rabbitmq-cli-consumer.git
+cd rabbitmq-cli-consumer
+go build
 ```
 
 ## Usage
@@ -67,12 +56,28 @@ configure an empty string you have to be explicit by using the value `<empty>`.
 
 ### Graceful shutdown
 
-The consumer handles the signal SIGTERM. When SIGTERM is received, the AMQP
-channel will be canceled, preventing any new messages from being consumed. This
-allows to stop the consumer but let a currently running executable to finishing
-and acknowledgement of the message.
+The consumer handles the signals SIGTERM and SIGINT (Ctrl+C). When one of them is
+received, the AMQP channel will be canceled, preventing any new messages from
+being consumed. This allows to stop the consumer but let a currently running
+executable to finishing and acknowledgement of the message.
+
+A second signal ends the consumer immediately. The message is then put back into
+the queue, even though the executable, which runs in its own process group, may
+still be running.
+
+### Limiting the number of messages
+
+Use `--count` to stop the consumer after a given number of messages, and
+`--prefetch` to set how many messages are fetched in advance. The prefetch value
+never exceeds the number of messages to process.
+
+    rabbitmq-cli-consumer --verbose --url amqp://guest:guest@localhost --queue myqueue --executable command.php --count 10 --prefetch 1
 
 ## The executable
+
+Use single or double quotes for a path or an argument containing spaces:
+
+    rabbitmq-cli-consumer --url amqp://guest:guest@localhost --queue myqueue --executable "'/path/to/my app' --name 'John Doe'"
 
 Your executable receives the message as the last argument. So consider the following:
 
@@ -100,40 +105,42 @@ exit(1);
 
 ```
 
-Or a Symfony2 example:
+Or a Symfony example:
 
-    rabbitmq-cli-consumer --verbose --url amqp://guest:guest@localhost --queue myqueue --executable 'app/console event:processing --env=prod'
+    rabbitmq-cli-consumer --verbose --url amqp://guest:guest@localhost --queue myqueue --executable 'bin/console event:processing --env=prod'
 
 Command looks like this:
 
 ```php
 <?php
 
-namespace Vendor\EventBundle\Command;
+namespace App\Command;
 
-use Symfony\Bundle\FrameworkBundle\Command\ContainerAwareCommand;
+use Symfony\Component\Console\Attribute\AsCommand;
+use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Input\InputArgument;
 use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Output\OutputInterface;
 
-class TestCommand extends ContainerAwareCommand
+#[AsCommand(name: 'event:processing')]
+class EventProcessingCommand extends Command
 {
-    protected function configure()
+    public function __construct(private readonly EventHandler $handler)
     {
-        $this
-            ->addArgument('event', InputArgument::REQUIRED)
-            ->setName('event:processing')
-        ;
-
+        parent::__construct();
     }
 
-    protected function execute(InputInterface $input, OutputInterface $output)
+    protected function configure(): void
+    {
+        $this->addArgument('event', InputArgument::REQUIRED);
+    }
+
+    protected function execute(InputInterface $input, OutputInterface $output): int
     {
         $message = base64_decode($input->getArgument('event'));
 
-        $this->getContainer()->get('mailer')->send($message);
-
-        exit(0);
+        // EventHandler is a service of your application.
+        return $this->handler->handle($message) ? Command::SUCCESS : Command::FAILURE;
     }
 }
 ```
@@ -249,42 +256,45 @@ if (do_heavy_lifting($data->body, $data->properties)) {
 exit(1);
 ```
 
-If you are using symfonies RabbitMQ bundle (`php-amqplib/rabbitmq-bundle`) you
+If you are using Symfony's RabbitMQ bundle (`php-amqplib/rabbitmq-bundle`) you
 can wrap the consumer with the following symfony command.
 
 ```php
 <?php
 
-namespace Vendor\EventBundle\Command;
+namespace App\Command;
 
+use OldSound\RabbitMqBundle\RabbitMq\ConsumerInterface;
 use PhpAmqpLib\Message\AMQPMessage;
-use Symfony\Bundle\FrameworkBundle\Command\ContainerAwareCommand;
+use PhpAmqpLib\Wire\AMQPTable;
+use Symfony\Component\Console\Attribute\AsCommand;
+use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Input\InputArgument;
 use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Output\OutputInterface;
 
-class TestCommand extends ContainerAwareCommand
+#[AsCommand(name: 'event:processing')]
+class EventProcessingCommand extends Command
 {
-    protected function configure()
+    public function __construct(private readonly ConsumerInterface $consumer)
     {
-        $this
-            ->addArgument('event', InputArgument::REQUIRED)
-            ->setName('event:processing')
-        ;
-
+        parent::__construct();
     }
 
-    protected function execute(InputInterface $input, OutputInterface $output)
+    protected function configure(): void
     {
-        $data = json_decode(base64_decode($input->getArgument('event')), true);
-        $message = new AMQPMessage($data['body'], $data['properties']);
+        $this->addArgument('event', InputArgument::REQUIRED);
+    }
 
-        /** @var \PhpAmqpLib\Message\AMQPMessage\ConsumerInterface $consumer */
-        $consumer = $this->getContainer()->get('consumer');
+    protected function execute(InputInterface $input, OutputInterface $output): int
+    {
+        $data = json_decode(base64_decode($input->getArgument('event')), true, flags: JSON_THROW_ON_ERROR);
 
-        if (false == $consumer->execute($message)) {
-            exit(1);
-        }
+        $properties = $data['properties'];
+        $properties['application_headers'] = new AMQPTable($properties['application_headers'] ?? []);
+        $message = new AMQPMessage($data['body'], $properties);
+
+        return false === $this->consumer->execute($message) ? Command::FAILURE : Command::SUCCESS;
     }
 }
 ```
@@ -294,6 +304,8 @@ class TestCommand extends ContainerAwareCommand
 When starting the consumer with the `--pipe` option, the AMQP message will be
 passed on to the executable using STDIN for the message body and fd3 for the
 metadata containing the properties and the delivery info encoded as JSON.
+
+This option is not available on Windows.
 
     rabbitmq-cli-consumer --verbose --url amqp://guest:guest@localhost --queue myqueue --executable command.php --pipe
 
@@ -373,6 +385,46 @@ try {
 }
 
 ```
+
+## RabbitMQ 4.x
+
+The integration tests run against RabbitMQ 4.3 and 4.4. Since version 4.3,
+RabbitMQ refuses some settings by default:
+
+| Setting | Behaviour |
+| ------- | --------- |
+| `global = On` in `[prefetch]` | Ignored by the consumer. It makes no difference, as there is only one consumer per channel. |
+| `durable = false` without `exclusive = true` in `[queuesettings]` | Refused by the server. Use a durable or an exclusive queue. |
+
+### Failing messages
+
+By default, a message is put back into the queue if the executable fails. With a
+classic queue, a message that always fails is therefore processed over and over
+again. To prevent this, either use `onfailure = 3` to send it to the dead letter
+exchange on the first failure, or use a quorum queue to limit the attempts:
+
+```ini
+[rabbitmq]
+queue = myqueue
+
+[queuesettings]
+type = quorum
+deliverylimit = 5
+deadletterexchange = myexchange.failed
+```
+
+Declare the dead letter exchange and bind a queue to it beforehand, the consumer
+does not do this. **Without a dead letter exchange, messages reaching the limit
+are lost.** The limit is 20 if `deliverylimit` is not set.
+
+Since RabbitMQ 4.3, only rejected messages (`onfailure = 4`, exit code `4` in
+strict mode) count towards the limit. Negative acknowledgements (`onfailure = 6`,
+exit code `6`) do not. The consumer therefore uses `onfailure = 4` by default if
+`type = quorum` is set. If you use an existing quorum queue with `--no-declare`,
+set `type = quorum` or `onfailure = 4` as well.
+
+The type of an existing queue can not be changed. To move from a classic to a
+quorum queue, create a new queue and move the messages.
 
 ## Metrics
 

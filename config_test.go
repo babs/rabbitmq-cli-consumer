@@ -1,79 +1,69 @@
 package main_test
 
 import (
-	"bytes"
-	"flag"
 	"fmt"
+	"os"
 	"testing"
 
-	"github.com/codegangsta/cli"
-	"github.com/babs/rabbitmq-cli-consumer"
 	"github.com/stretchr/testify/assert"
+	"github.com/urfave/cli/v3"
 )
 
 var loadConfigurationTest = []struct {
 	name  string
-	flags func(set *flag.FlagSet)
+	args  []string
 	err   error
 	url   string
 	queue string
 }{
 	{
 		"default",
-		func(set *flag.FlagSet) {
-			set.String("configuration", "fixtures/default.conf", "")
-		},
+		[]string{"--configuration", "fixtures/default.conf"},
 		nil,
 		"",
 		"test",
 	},
 	{
 		"missingFlags",
-		func(set *flag.FlagSet) {},
-		cli.NewExitError("", 1),
+		[]string{},
+		cli.Exit("", 1),
 		"",
 		"",
 	},
 	{
 		"missingFile",
-		func(set *flag.FlagSet) {
-			set.String("configuration", "/does/not/exits.conf", "")
-		},
-		fmt.Errorf("failed parsing configuration: open /does/not/exits.conf: no such file or directory"),
+		[]string{"--configuration", "/does/not/exits.conf"},
+		fmt.Errorf("failed parsing configuration: %w", openError("/does/not/exits.conf")),
 		"",
 		"",
 	},
 	{
 		"url",
-		func(set *flag.FlagSet) {
-			set.String("configuration", "fixtures/default.conf", "")
-			set.String("url", "amqp://amqp.example.com:1234", "")
-		},
+		[]string{"--configuration", "fixtures/default.conf", "--url", "amqp://amqp.example.com:1234"},
 		nil,
 		"amqp://amqp.example.com:1234",
 		"test",
 	},
 	{
 		"queue",
-		func(set *flag.FlagSet) {
-			set.String("configuration", "fixtures/default.conf", "")
-			set.String("queue-name", "someOtherQueue", "")
-		},
+		[]string{"--configuration", "fixtures/default.conf", "--queue-name", "someOtherQueue"},
 		nil,
 		"",
 		"someOtherQueue",
 	},
 }
 
+// openError returns the platform specific error for opening a missing file.
+func openError(name string) error {
+	_, err := os.Open(name)
+
+	return err
+}
+
 func TestLoadConfiguration(t *testing.T) {
-	app := main.NewApp()
-	app.Writer = &bytes.Buffer{}
 	for _, test := range loadConfigurationTest {
 		t.Run(test.name, func(t *testing.T) {
-			set := flag.NewFlagSet(t.Name(), flag.ContinueOnError)
-			test.flags(set)
-			c := cli.NewContext(app, set, nil)
-			cfg, err := main.LoadConfiguration(c)
+			cfg, err := load(t, test.args...)
 			assert.Equal(t, err, test.err)
 			if test.err == nil {
 				assert.NotNil(t, cfg)

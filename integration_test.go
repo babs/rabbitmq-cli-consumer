@@ -1,20 +1,18 @@
 //go:build integration
-// +build integration
 
 package main_test
 
 import (
 	"bytes"
 	"fmt"
-	"io/ioutil"
 	"os"
 	"os/exec"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/sebdah/goldie"
-	"github.com/streadway/amqp"
+	amqp "github.com/rabbitmq/amqp091-go"
+	"github.com/sebdah/goldie/v2"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -142,8 +140,8 @@ func TestEndToEnd(t *testing.T) {
 			waitForOutput(t, stdout, "Processed!")
 			stopConsumer(t, cmd)
 
-			output, _ := ioutil.ReadFile("./command.log")
-			goldie.Assert(t, t.Name()+"Command", output)
+			output, _ := os.ReadFile("./command.log")
+			goldie.New(t, goldie.WithFixtureDir("fixtures")).Assert(t, t.Name()+"Command", output)
 			assertOutput(t, stdout, stderr)
 		})
 	}
@@ -172,7 +170,7 @@ var closeTests = []struct {
 	name      string
 	closeArgs []string
 }{
-	{"connection", []string{"exec", "-T", "rabbitmq", "/bin/bash", "-c", "until rabbitmqadmin list connections | grep -v 'No items' > /dev/null; do sleep 1; done; eval $(rabbitmqadmin list connections -f kvp); rabbitmqadmin close connection name=\"${name}\""}},
+	{"connection", []string{"exec", "-T", "rabbitmq", "rabbitmqctl", "close_all_connections", "closed by test"}},
 	{"shutdown", []string{"stop"}},
 }
 
@@ -188,7 +186,7 @@ func TestConnectionClose(t *testing.T) {
 			conn.Close()
 			ch.Close()
 
-			stop := exec.Command("docker-compose", test.closeArgs...)
+			stop := exec.Command("docker", append([]string{"compose"}, test.closeArgs...)...)
 			if err := stop.Run(); err != nil {
 				t.Fatalf("failed to close connection/shutdown server: %v", err)
 			}
@@ -199,8 +197,8 @@ func TestConnectionClose(t *testing.T) {
 }
 
 func assertOutput(t *testing.T, stdout, stderr *bytes.Buffer) {
-	goldie.Assert(t, t.Name()+"Output", bytes.Trim(stdout.Bytes(), "\x00"))
-	goldie.Assert(t, t.Name()+"Error", bytes.Trim(stderr.Bytes(), "\x00"))
+	goldie.New(t, goldie.WithFixtureDir("fixtures")).Assert(t, t.Name()+"Output", bytes.Trim(stdout.Bytes(), "\x00"))
+	goldie.New(t, goldie.WithFixtureDir("fixtures")).Assert(t, t.Name()+"Error", bytes.Trim(stderr.Bytes(), "\x00"))
 }
 
 func prepare(t *testing.T) (*amqp.Connection, *amqp.Channel) {
@@ -209,12 +207,12 @@ func prepare(t *testing.T) (*amqp.Connection, *amqp.Channel) {
 		t.Fatalf("could not build binary for: %v", err)
 	}
 
-	stopCmd := exec.Command("docker-compose", "down", "--volumes", "--remove-orphans")
+	stopCmd := exec.Command("docker", "compose", "down", "--volumes", "--remove-orphans")
 	if err := stopCmd.Run(); err != nil {
 		t.Fatalf("failed to stop docker stack: %v", err)
 	}
 
-	upCmd := exec.Command("docker-compose", "up", "-d")
+	upCmd := exec.Command("docker", "compose", "up", "-d")
 	if err := upCmd.Run(); err != nil {
 		t.Fatalf("failed to start docker stack: %v", err)
 	}
@@ -233,7 +231,7 @@ func prepare(t *testing.T) (*amqp.Connection, *amqp.Channel) {
 }
 
 func connect(url string) (*amqp.Connection, error) {
-	timeout := time.After(15 * time.Second)
+	timeout := time.After(60 * time.Second)
 	ticker := time.NewTicker(500 * time.Millisecond)
 	for {
 		select {
@@ -304,4 +302,32 @@ func waitForOutput(t *testing.T, buf *bytes.Buffer, expect string) {
 			}
 		}
 	}
+}
+
+// TestQuorumQueue ensures a message failing repeatedly ends up in the dead letter queue instead of being re-queued
+// forever.
+func TestQuorumQueue(t *testing.T) {
+	conn, ch := prepare(t)
+	defer conn.Close()
+	defer ch.Close()
+	declareQueue(t, ch, "failed", nil)
+
+	cmd, stdout, stderr := startConsumer(t, []string{}, "-V", "-no-datetime", "-e", "false", "-c", "fixtures/quorum.conf")
+	defer stopConsumer(t, cmd)
+	waitForOutput(t, stdout, "Waiting for messages...")
+	if err := ch.Publish("", "quorum", false, false, amqp.Publishing{Body: []byte("poison")}); err != nil {
+		t.Fatalf("failed to publish message: %v", err)
+	}
+
+	for deadline := time.Now().Add(15 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
+		msg, ok, err := ch.Get("failed", true)
+		if err != nil {
+			t.Fatalf("failed to read dead letter queue: %v", err)
+		}
+		if ok {
+			assert.Equal(t, "poison", string(msg.Body))
+			return
+		}
+	}
+	t.Fatalf("message was not dead lettered\nstdout: %s\nstderr: %s", stdout, stderr)
 }

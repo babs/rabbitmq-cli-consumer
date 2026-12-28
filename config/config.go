@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"net/url"
 	"os"
-	"path/filepath"
 
 	"gopkg.in/gcfg.v1"
 )
@@ -31,6 +30,8 @@ type Config struct {
 		Count   int
 	}
 	QueueSettings struct {
+		Type                 string
+		DeliveryLimit        int
 		Routingkey           []string
 		MessageTTL           int
 		DeadLetterExchange   string
@@ -244,16 +245,6 @@ func (c Config) ConsumerTag() string {
 
 // LoadAndParse creates a new instance of config by parsing the content of teh given file.
 func LoadAndParse(location string) (*Config, error) {
-	if !filepath.IsAbs(location) {
-		location, err := filepath.Abs(location)
-
-		if err != nil {
-			return nil, err
-		}
-
-		location = location
-	}
-
 	cfg := &Config{}
 
 	SetDefaultQueueDurability(cfg)

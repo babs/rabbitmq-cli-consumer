@@ -6,12 +6,14 @@ type Config interface {
 	ConsumerTag() string
 	DeadLetterExchange() string
 	DeadLetterRoutingKey() string
+	DeliveryLimit() int32
 	ExchangeIsAutoDelete() bool
 	ExchangeIsDurable() bool
 	ExchangeName() string
 	ExchangeType() string
 	HasDeadLetterExchange() bool
 	HasDeadLetterRouting() bool
+	HasDeliveryLimit() bool
 	HasExchange() bool
 	HasMessageTTL() bool
 	HasPriority() bool
@@ -22,6 +24,7 @@ type Config interface {
 	MessageLimitCount() int
 	Priority() int32
 	QueueName() string
+	QueueType() string
 	RoutingKeys() []string
 	QueueIsDurable() bool
 	QueueIsExclusive() bool

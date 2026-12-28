@@ -4,10 +4,10 @@ import (
 	"fmt"
 	"testing"
 
-	log "github.com/corvus-ch/logr/buffered"
 	"github.com/babs/rabbitmq-cli-consumer/config"
 	"github.com/babs/rabbitmq-cli-consumer/consumer"
-	"github.com/streadway/amqp"
+	"github.com/babs/rabbitmq-cli-consumer/internal/logtest"
+	amqp "github.com/rabbitmq/amqp091-go"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -29,6 +29,8 @@ const (
 	defaultQueueDurability    = "default_queue_durability"
 	exclusiveQueue            = "exclusive_queue"
 	noWaitQueue               = "nowait_queue"
+	quorumQueue               = "quorum_queue"
+	classicQueue              = "classic_queue"
 )
 
 var nilAmqpTable amqp.Table
@@ -109,12 +111,12 @@ var queueTests = []struct {
 		},
 		nil,
 	},
-	// Set QoS.
+	// Set QoS. The global setting must not reach the server.
 	{
 		"setQos",
 		qosConfig,
 		func(ch *TestChannel) {
-			ch.On("Qos", 42, 0, true).Return(nil).Once()
+			ch.On("Qos", 42, 0, false).Return(nil).Once()
 			ch.On("QueueDeclare", "qosQueue", true, false, false, false, emptyAmqpTable).Return(amqp.Queue{}, nil).Once()
 		},
 		nil,
@@ -124,9 +126,9 @@ var queueTests = []struct {
 		"setQosFail",
 		qosConfig,
 		func(ch *TestChannel) {
-			ch.On("Qos", 42, 0, true).Return(fmt.Errorf("QoS error")).Once()
+			ch.On("Qos", 42, 0, false).Return(fmt.Errorf("QoS error")).Once()
 		},
-		fmt.Errorf("failed to set QoS: QoS error"),
+		fmt.Errorf("failed to set QoS: %w", fmt.Errorf("QoS error")),
 	},
 	// Declare queue fails.
 	{
@@ -136,7 +138,7 @@ var queueTests = []struct {
 			ch.On("Qos", 3, 0, false).Return(nil).Once()
 			ch.On("QueueDeclare", "defaultQueue", true, false, false, false, emptyAmqpTable).Return(amqp.Queue{}, fmt.Errorf("queue error")).Once()
 		},
-		fmt.Errorf("failed to declare queue: queue error"),
+		fmt.Errorf("failed to declare queue: %w", fmt.Errorf("queue error")),
 	},
 	// Declare exchange.
 	{
@@ -183,7 +185,7 @@ var queueTests = []struct {
 			ch.On("QueueDeclare", "queueName", true, false, false, false, emptyAmqpTable).Return(amqp.Queue{}, nil).Once()
 			ch.On("ExchangeDeclare", "exchangeName", "exchangeType", false, false, false, false, emptyAmqpTable).Return(fmt.Errorf("declare exchagne error")).Once()
 		},
-		fmt.Errorf("failed to declare exchange: declare exchagne error"),
+		fmt.Errorf("failed to declare exchange: %w", fmt.Errorf("declare exchagne error")),
 	},
 	// Bind queue.
 	{
@@ -207,7 +209,7 @@ var queueTests = []struct {
 			ch.On("ExchangeDeclare", "routingExchange", "routingType", false, false, false, false, emptyAmqpTable).Return(nil).Once()
 			ch.On("QueueBind", "routingQueue", "routingKey", "routingExchange", false, nilAmqpTable).Return(fmt.Errorf("queue bind error")).Once()
 		},
-		fmt.Errorf("failed to bind queue to exchange: queue bind error"),
+		fmt.Errorf("failed to bind queue to exchange: %w", fmt.Errorf("queue bind error")),
 	},
 	// Durable queue
 	{
@@ -259,6 +261,30 @@ var queueTests = []struct {
 		},
 		nil,
 	},
+	// Quorum queue
+	{
+		"quorumQueue",
+		quorumQueue,
+		func(ch *TestChannel) {
+			ch.On("Qos", 3, 0, false).Return(nil).Once()
+			ch.On("QueueDeclare", "quorumQueue", true, false, false, false, amqp.Table{
+				"x-queue-type":           "quorum",
+				"x-delivery-limit":       int32(5),
+				"x-dead-letter-exchange": "failed",
+			}).Return(amqp.Queue{}, nil).Once()
+		},
+		nil,
+	},
+	// Classic queue
+	{
+		"classicQueue",
+		classicQueue,
+		func(ch *TestChannel) {
+			ch.On("Qos", 3, 0, false).Return(nil).Once()
+			ch.On("QueueDeclare", "classicQueue", true, false, false, false, amqp.Table{"x-queue-type": "classic"}).Return(amqp.Queue{}, nil).Once()
+		},
+		nil,
+	},
 	// Nowait queue
 	{
 		"noWaitQueue",
@@ -277,7 +303,7 @@ func TestQueueSettings(t *testing.T) {
 			cfg, _ := config.LoadAndParse(fmt.Sprintf("fixtures/%s.conf", test.config))
 			ch := new(TestChannel)
 			test.setup(ch)
-			assert.Equal(t, test.err, consumer.Setup(cfg, ch, log.New(0)))
+			assert.Equal(t, test.err, consumer.Setup(cfg, ch, logtest.Discard()))
 			ch.AssertExpectations(t)
 		})
 	}

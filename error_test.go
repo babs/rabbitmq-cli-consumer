@@ -2,16 +2,14 @@ package main_test
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"log"
-	"os"
 	"testing"
 
-	"bou.ke/monkey"
-	"github.com/codegangsta/cli"
 	"github.com/babs/rabbitmq-cli-consumer"
-	"github.com/pkg/errors"
 	"github.com/stretchr/testify/assert"
+	"github.com/urfave/cli/v3"
 )
 
 var exitErrHandlerTests = []struct {
@@ -28,7 +26,7 @@ var exitErrHandlerTests = []struct {
 	},
 	{
 		"exitCode",
-		cli.NewExitError("", 42),
+		cli.Exit("", 42),
 		"",
 		"os.Exit called with: 42",
 	},
@@ -40,30 +38,30 @@ var exitErrHandlerTests = []struct {
 	},
 	{
 		"exitCodeOutput",
-		cli.NewExitError("exit code error", 42),
+		cli.Exit("exit code error", 42),
 		"exit code error\n",
 		"os.Exit called with: 42",
 	},
 	{
 		"outputFormatted",
-		errors.WithMessage(fmt.Errorf("error"), "nested"),
-		"error\nnested\n",
+		fmt.Errorf("nested: %w", fmt.Errorf("error")),
+		"nested: error\n",
 		"os.Exit called with: 1",
 	},
 }
 
 func TestExitErrHandler(t *testing.T) {
 	log.SetFlags(0)
-	patch := monkey.Patch(os.Exit, func(code int) {
+	restore := main.SetExit(func(code int) {
 		panic(fmt.Sprintf("os.Exit called with: %v", code))
 	})
-	defer patch.Unpatch()
+	defer restore()
 	for _, test := range exitErrHandlerTests {
 		t.Run(test.name, func(t *testing.T) {
 			buf := &bytes.Buffer{}
 			log.SetOutput(buf)
 			h := func() {
-				main.ExitErrHandler(nil, test.err)
+				main.ExitErrHandler(context.Background(), nil, test.err)
 			}
 			if test.exit == "" {
 				h()

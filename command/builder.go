@@ -4,14 +4,14 @@ import (
 	"io"
 	"os/exec"
 
-	"github.com/bketelsen/logr"
 	"github.com/babs/rabbitmq-cli-consumer/delivery"
+	"log/slog"
 )
 
 // Builder describes the interface used to build the command to be executed for a received message.
 type Builder interface {
 	// SetLogger sets the logger passed to the command used while building.
-	SetLogger(l logr.Logger)
+	SetLogger(l *slog.Logger)
 
 	// SetOutputWriter sets the writer used for capturing the commands STDOUT when capturing is enabled.
 	SetOutputWriter(w io.Writer)
@@ -23,15 +23,17 @@ type Builder interface {
 	SetCaptureOutput(captrue bool)
 
 	// SetCommand sets the command to be executed for each received message.
-	SetCommand(cmd string)
+	SetCommand(cmd string) error
 
 	// GetCommand gets the executable command for the given message data.
 	GetCommand(p delivery.Properties, d delivery.Info, body []byte) (*exec.Cmd, error)
 }
 
 // NewBuilder ensures a builder struct is setup and ready to be used.
-func NewBuilder(b Builder, cmd string, capture bool, l logr.Logger, infoW, errW io.Writer) (Builder, error) {
-	b.SetCommand(cmd)
+func NewBuilder(b Builder, cmd string, capture bool, l *slog.Logger, infoW, errW io.Writer) (Builder, error) {
+	if err := b.SetCommand(cmd); err != nil {
+		return nil, err
+	}
 	b.SetLogger(l)
 	b.SetOutputWriter(infoW)
 	b.SetErrorWriter(errW)
