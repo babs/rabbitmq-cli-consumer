@@ -1,6 +1,7 @@
 package acknowledger
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/babs/rabbitmq-cli-consumer/delivery"
@@ -14,19 +15,20 @@ type Strict struct{}
 func (a Strict) Ack(d delivery.Delivery, code int) error {
 	switch code {
 	case exitAck:
-		d.Ack()
+		return d.Ack()
 	case exitReject:
-		d.Reject(false)
+		return d.Reject(false)
 	case exitRejectRequeue:
-		d.Reject(true)
+		return d.Reject(true)
 	case exitNack:
-		d.Nack(false)
+		return d.Nack(false)
 	case exitNackRequeue:
-		d.Nack(true)
+		return d.Nack(true)
 	default:
-		d.Nack(true)
-		return fmt.Errorf("unexpected exit code %v", code)
+		err := fmt.Errorf("unexpected exit code %v", code)
+		if nackErr := d.Nack(true); nackErr != nil {
+			return errors.Join(err, nackErr)
+		}
+		return err
 	}
-
-	return nil
 }

@@ -1,5 +1,4 @@
 //go:build integration
-// +build integration
 
 package main_test
 
@@ -10,7 +9,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"io/ioutil"
 	"log"
 	"os"
 	"testing"
@@ -34,13 +32,18 @@ func TestHelperProcess(t *testing.T) {
 	if err != nil {
 		log.Fatalf("failed to open output file: %v\n", err)
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 
 	writeLine(f, []byte("Got executed"))
 
 	first, second, err := payload(*isPipe, *isCompressed, args)
 	if err != nil {
 		log.Fatalln(err)
+	}
+
+	if *isCompressed {
+		// The compressed bytes differ between Go versions, only the content is stable.
+		first = []byte("(compressed)")
 	}
 
 	writeLine(f, first)
@@ -88,13 +91,13 @@ func payloadArgument(comp bool, args []string) ([]byte, []byte, error) {
 
 func payloadPipe() ([]byte, []byte, error) {
 	pipe := os.NewFile(3, "/proc/self/fd/3")
-	defer pipe.Close()
-	first, err := ioutil.ReadAll(pipe)
+	defer func() { _ = pipe.Close() }()
+	first, err := io.ReadAll(pipe)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to read metadata from pipe: %v", err)
 	}
 
-	second, err := ioutil.ReadAll(os.Stdin)
+	second, err := io.ReadAll(os.Stdin)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to read body from pipe: %v", err)
 	}
@@ -121,9 +124,9 @@ func decode(body []byte, comp bool) ([]byte, error) {
 		if err != nil {
 			return nil, fmt.Errorf("failed to create zlib reader: %v", err)
 		}
-		defer zr.Close()
+		defer func() { _ = zr.Close() }()
 		r = zr
 	}
 
-	return ioutil.ReadAll(r)
+	return io.ReadAll(r)
 }

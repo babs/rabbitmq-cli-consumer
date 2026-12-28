@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/babs/rabbitmq-cli-consumer/acknowledger"
-	"github.com/magiconair/properties/assert"
+	"github.com/stretchr/testify/assert"
 )
 
 var strictTests = []struct {

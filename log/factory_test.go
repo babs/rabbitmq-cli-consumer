@@ -4,10 +4,8 @@ import (
 	"bytes"
 	"fmt"
 	"io"
-	"io/ioutil"
 	"log"
 	"os"
-	"reflect"
 	"syscall"
 	"testing"
 
@@ -34,12 +32,12 @@ func TestCreateLoggerWriter(t *testing.T) {
 			if err != nil {
 				t.Error(err)
 			}
-			defer f.Close()
+			defer func() { _ = f.Close() }()
 			defer syscall.Unlink(f.Name())
 
 			w.Write([]byte(test.name))
 
-			b, err := ioutil.ReadAll(f)
+			b, err := io.ReadAll(f)
 			if err != nil {
 				t.Errorf("failed to read log output: %v", err)
 			}
@@ -50,6 +48,9 @@ func TestCreateLoggerWriter(t *testing.T) {
 	}
 }
 
+// errEmptyName is the platform specific error for opening a file without a name.
+var _, errEmptyName = os.OpenFile("", os.O_RDWR|os.O_APPEND|os.O_CREATE, 0660)
+
 var loggersTests = []struct {
 	name   string
 	config string
@@ -59,7 +60,7 @@ var loggersTests = []struct {
 	{
 		"noErrorFile",
 		"",
-		fmt.Errorf("failed creating error log: open : no such file or directory"),
+		fmt.Errorf("failed creating error log: %w", errEmptyName),
 		log.Ldate | log.Ltime,
 	},
 	{
@@ -67,7 +68,7 @@ var loggersTests = []struct {
 		`[logs]
 error = ./error.log
 `,
-		fmt.Errorf("failed creating info log: open : no such file or directory"),
+		fmt.Errorf("failed creating info log: %w", errEmptyName),
 		log.Ldate | log.Ltime,
 	},
 	{
@@ -115,10 +116,9 @@ func TestLoggers(t *testing.T) {
 			l, _, _, err := NewFromConfig(cfg)
 			assert.Equal(t, test.err, err)
 			if l != nil {
-				ll := reflect.ValueOf(l).Elem().FieldByName("loggers")
-				assert.Equal(t, ll.Len(), 2)
-				assert.Equal(t, int64(test.flag), reflect.Indirect(ll.Index(0)).FieldByName("flag").FieldByName("v").Int())
-				assert.Equal(t, int64(test.flag), reflect.Indirect(ll.Index(1)).FieldByName("flag").FieldByName("v").Int())
+				h := l.Handler().(*handler)
+				assert.Equal(t, test.flag, h.info.Flags())
+				assert.Equal(t, test.flag, h.err.Flags())
 			}
 		})
 	}
@@ -127,7 +127,7 @@ func TestLoggers(t *testing.T) {
 func createWriter(name string, verbose bool) (io.Writer, *os.File, *bytes.Buffer, error) {
 	buf := &bytes.Buffer{}
 
-	f, err := ioutil.TempFile("", name)
+	f, err := os.CreateTemp("", name)
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("failed to create temp file: %v", err)
 	}

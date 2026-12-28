@@ -4,103 +4,45 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
-	"strings"
 
 	"github.com/babs/rabbitmq-cli-consumer/delivery"
-	"github.com/bketelsen/logr"
 )
 
+// PipeBuilder is a Builder passing the message via STDIN and its metadata via file descriptor 3.
 type PipeBuilder struct {
-	Builder
+	base
 	WithMetadata bool
-	log          logr.Logger
-	outputWriter io.Writer
-	errorWriter  io.Writer
-	cmd          string
-	args         []string
-	capture      bool
 }
 
-// SetLogger is part of Builder.
-func (b *PipeBuilder) SetLogger(l logr.Logger) {
-	b.log = l
-}
-
-func (b *PipeBuilder) SetOutputWriter(w io.Writer) {
-	b.outputWriter = w
-}
-
-func (b *PipeBuilder) SetErrorWriter(w io.Writer) {
-	b.errorWriter = w
-}
-
-func (b *PipeBuilder) SetCommand(cmd string) {
-	var args []string
-
-	if split := strings.Split(cmd, " "); len(split) > 1 {
-		cmd, args = split[0], split[1:]
-	}
-
-	b.cmd = cmd
-	b.args = args
-}
-
-func (b *PipeBuilder) SetCaptureOutput(capture bool) {
-	b.capture = capture
-}
-
+// GetCommand is part of Builder.
 func (b *PipeBuilder) GetCommand(p delivery.Properties, d delivery.Info, body []byte) (*exec.Cmd, error) {
-	var err error
-	payload := body
-	if b.WithMetadata {
-		payload, err = json.Marshal(&struct {
-			Properties   delivery.Properties `json:"properties"`
-			DeliveryInfo delivery.Info       `json:"delivery_info"`
-			Body         string              `json:"body"`
-		}{
-
-			Properties:   p,
-			DeliveryInfo: d,
-			Body:         string(body),
-		})
-		if err != nil {
-			return nil, fmt.Errorf("failed to marshall payload: %v", err)
-		}
+	data, err := payload(b.WithMetadata, p, d, body)
+	if err != nil {
+		return nil, err
 	}
 
-	meta, err := json.Marshal(&struct {
-		Properties   delivery.Properties `json:"properties"`
-		DeliveryInfo delivery.Info       `json:"delivery_info"`
-	}{
-
-		Properties:   p,
-		DeliveryInfo: d,
-	})
+	meta, err := json.Marshal(metadata{p, d})
 	if err != nil {
-		return nil, fmt.Errorf("failed to marshall matadata: %v", err)
+		return nil, fmt.Errorf("failed to marshal metadata: %w", err)
 	}
 
 	r, w, err := os.Pipe()
 	if err != nil {
-		return nil, fmt.Errorf("failed to create pipe: %v", err)
+		return nil, fmt.Errorf("failed to create pipe: %w", err)
 	}
 
-	cmd := exec.Command(b.cmd, b.args...)
-
-	cmd.Env = os.Environ()
-	cmd.Stdin = bytes.NewBuffer(payload)
+	cmd := b.newCommand()
+	cmd.Stdin = bytes.NewBuffer(data)
 	cmd.ExtraFiles = []*os.File{r}
 
-	if b.capture {
-		cmd.Stdout = b.outputWriter
-		cmd.Stderr = b.errorWriter
-	}
-
-	w.Write(meta)
-	w.Close()
+	// The pipe has a limited capacity. Write in the background as the command, which reads the data, is not started yet.
+	go func() {
+		defer func() { _ = w.Close() }()
+		// Fails if the command ends without reading the metadata, which is fine.
+		_, _ = w.Write(meta)
+	}()
 
 	return cmd, nil
 }

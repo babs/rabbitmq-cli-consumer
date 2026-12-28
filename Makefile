@@ -19,6 +19,7 @@ TEST_ARGS  ?=
 
 binary_name   = rabbitmq-cli-consumer
 cover_file    = c.out
+go_files      = $(shell find . -name "*.go")
 
 # -------
 # Targets
@@ -31,22 +32,22 @@ deps:
 .PHONY: test
 test: $(cover_file) $(binary_name)
 
-$(cover_file): $(wildcard **/*_test.go)
+$(cover_file): $(go_files)
 	go test -covermode=atomic -coverprofile=$@ $(TEST_ARGS) ./...
 
 .PHONY: build
 build: $(binary_name)
 
-$(binary_name): $(wildcard **/*.go)
+$(binary_name): $(go_files) go.mod go.sum
 	go build
 
 .PHONY: release
 release:
-	$(GORELEASER) --rm-dist
+	$(GORELEASER) release --clean
 
 .PHONY: snapshot
 snapshot:
-	$(GORELEASER) --rm-dist --snapshot
+	$(GORELEASER) release --snapshot --clean
 
 .PHONY: clean
 clean:

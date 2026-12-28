@@ -11,20 +11,18 @@ type Default struct {
 // on error behaviour.
 func (a Default) Ack(d delivery.Delivery, code int) error {
 	if code == exitAck {
-		d.Ack()
-		return nil
+		return d.Ack()
 	}
 	switch a.OnFailure {
 	case exitReject:
-		d.Reject(false)
+		return d.Reject(false)
 	case exitRejectRequeue:
-		d.Reject(true)
+		return d.Reject(true)
 	case exitNack:
-		d.Nack(false)
+		return d.Nack(false)
 	case exitNackRequeue:
-		d.Nack(true)
+		return d.Nack(true)
 	default:
-		d.Nack(true)
+		return d.Nack(true)
 	}
-	return nil
 }

@@ -4,7 +4,7 @@ import (
 	"testing"
 
 	"github.com/babs/rabbitmq-cli-consumer/config"
-	"github.com/magiconair/properties/assert"
+	"github.com/stretchr/testify/assert"
 )
 
 var uriTests = []struct {

@@ -1,13 +1,14 @@
 package consumer
 
 import (
+	"errors"
 	"fmt"
-	"github.com/bketelsen/logr"
-	"github.com/streadway/amqp"
+	amqp "github.com/rabbitmq/amqp091-go"
+	"log/slog"
 )
 
 // Setup configures queues, exchanges and bindings in between according to the configuration.
-func Setup(cfg Config, ch Channel, l logr.Logger) error {
+func Setup(cfg Config, ch Channel, l *slog.Logger) error {
 	if err := setupQoS(cfg, ch, l); err != nil {
 		return err
 	}
@@ -28,17 +29,23 @@ func Setup(cfg Config, ch Channel, l logr.Logger) error {
 	return nil
 }
 
-func setupQoS(cfg Config, ch Channel, l logr.Logger) error {
+func setupQoS(cfg Config, ch Channel, l *slog.Logger) error {
 	l.Info("Setting QoS... ")
-	if err := ch.Qos(cfg.PrefetchCount(), 0, cfg.PrefetchIsGlobal()); err != nil {
-		return fmt.Errorf("failed to set QoS: %v", err)
+	if cfg.PrefetchIsGlobal() {
+		l.Warn("The global prefetch setting is ignored. It is refused since RabbitMQ 4.3 and has no effect for a single consumer.")
+	}
+	if err := ch.Qos(cfg.PrefetchCount(), 0, false); err != nil {
+		return fmt.Errorf("failed to set QoS: %w", err)
 	}
 	l.Info("Succeeded setting QoS.")
 	return nil
 }
 
-func declareQueue(cfg Config, ch Channel, l logr.Logger) error {
-	l.Infof("Declaring queue \"%s\"...", cfg.QueueName())
+func declareQueue(cfg Config, ch Channel, l *slog.Logger) error {
+	l.Info(fmt.Sprintf("Declaring queue \"%s\"...", cfg.QueueName()))
+	if !cfg.QueueIsDurable() && !cfg.QueueIsExclusive() {
+		l.Warn("Queues which are neither durable nor exclusive are refused by default since RabbitMQ 4.3.")
+	}
 	_, err := ch.QueueDeclare(
 		cfg.QueueName(),         // Queue name
 		cfg.QueueIsDurable(),    // durable
@@ -48,17 +55,17 @@ func declareQueue(cfg Config, ch Channel, l logr.Logger) error {
 		queueArgs(cfg),          // arguments
 	)
 	if nil != err {
-		if amqpErr, ok := err.(*amqp.Error); ok && amqpErr.Code == 406 {
+		if amqpErr, ok := errors.AsType[*amqp.Error](err); ok && amqpErr.Code == amqp.PreconditionFailed {
 			l.Error("Queue already declared with conflicting settings. You might want to use --no-declare.")
 		}
-		return fmt.Errorf("failed to declare queue: %v", err)
+		return fmt.Errorf("failed to declare queue: %w", err)
 	}
 
 	return nil
 }
 
-func declareExchange(cfg Config, ch Channel, l logr.Logger) error {
-	l.Infof("Declaring exchange \"%s\"...", cfg.ExchangeName())
+func declareExchange(cfg Config, ch Channel, l *slog.Logger) error {
+	l.Info(fmt.Sprintf("Declaring exchange \"%s\"...", cfg.ExchangeName()))
 	if err := ch.ExchangeDeclare(
 		cfg.ExchangeName(),
 		cfg.ExchangeType(),
@@ -68,11 +75,11 @@ func declareExchange(cfg Config, ch Channel, l logr.Logger) error {
 		false,
 		amqp.Table{},
 	); nil != err {
-		return fmt.Errorf("failed to declare exchange: %v", err)
+		return fmt.Errorf("failed to declare exchange: %w", err)
 	}
 
 	// Bind queue
-	l.Infof("Binding queue \"%s\" to exchange \"%s\"...", cfg.QueueName(), cfg.ExchangeName())
+	l.Info(fmt.Sprintf("Binding queue \"%s\" to exchange \"%s\"...", cfg.QueueName(), cfg.ExchangeName()))
 	for _, routingKey := range cfg.RoutingKeys() {
 		if err := ch.QueueBind(
 			cfg.QueueName(),
@@ -81,7 +88,7 @@ func declareExchange(cfg Config, ch Channel, l logr.Logger) error {
 			false,
 			nil,
 		); err != nil {
-			return fmt.Errorf("failed to bind queue to exchange: %v", err)
+			return fmt.Errorf("failed to bind queue to exchange: %w", err)
 		}
 	}
 
@@ -91,6 +98,14 @@ func declareExchange(cfg Config, ch Channel, l logr.Logger) error {
 func queueArgs(cfg Config) amqp.Table {
 
 	args := make(amqp.Table)
+
+	if cfg.QueueType() != "" {
+		args["x-queue-type"] = cfg.QueueType()
+	}
+
+	if cfg.HasDeliveryLimit() {
+		args["x-delivery-limit"] = cfg.DeliveryLimit()
+	}
 
 	if cfg.HasMessageTTL() {
 		args["x-message-ttl"] = cfg.MessageTTL()

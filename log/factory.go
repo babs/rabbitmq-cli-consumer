@@ -4,29 +4,28 @@ import (
 	"fmt"
 	"io"
 	stdlog "log"
+	"log/slog"
 	"os"
 
-	"github.com/bketelsen/logr"
-	log "github.com/corvus-ch/logr/std"
 	"github.com/babs/rabbitmq-cli-consumer/config"
 )
 
 // NewFromConfig crates a logger according to the given config.
-func NewFromConfig(cfg *config.Config) (logr.Logger, io.Writer, io.Writer, error) {
+func NewFromConfig(cfg *config.Config) (*slog.Logger, io.Writer, io.Writer, error) {
 	errW, err := newWriter(cfg.Logs.Error, cfg.IsVerbose(), os.Stderr)
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("failed creating error log: %s", err)
+		return nil, nil, nil, fmt.Errorf("failed creating error log: %w", err)
 	}
 
 	outW, err := newWriter(cfg.Logs.Info, cfg.IsVerbose(), os.Stdout)
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("failed creating info log: %s", err)
+		return nil, nil, nil, fmt.Errorf("failed creating info log: %w", err)
 	}
 
 	infL := stdlog.New(outW, "", flag(cfg.WithDateTime()))
 	errL := stdlog.New(errW, "", flag(cfg.WithDateTime()))
 
-	return log.New(0, errL, infL), outW, errW, nil
+	return slog.New(newHandler(infL, errL)), outW, errW, nil
 }
 
 // newWriter creates a new writer for the given file.

@@ -1,18 +1,19 @@
 package processor
 
 import (
+	"errors"
+	"fmt"
 	"os/exec"
 	"strconv"
 	"sync"
-	"syscall"
 	"time"
 
-	"github.com/bketelsen/logr"
 	"github.com/babs/rabbitmq-cli-consumer/acknowledger"
 	"github.com/babs/rabbitmq-cli-consumer/collector"
 	"github.com/babs/rabbitmq-cli-consumer/command"
 	"github.com/babs/rabbitmq-cli-consumer/delivery"
 	"github.com/prometheus/client_golang/prometheus"
+	"log/slog"
 )
 
 // Processor describes the interface used by the consumer to process messages.
@@ -21,7 +22,7 @@ type Processor interface {
 }
 
 // New creates a new processor instance.
-func New(b command.Builder, a acknowledger.Acknowledger, l logr.Logger) Processor {
+func New(b command.Builder, a acknowledger.Acknowledger, l *slog.Logger) Processor {
 	return &processor{builder: b, ack: a, log: l}
 }
 
@@ -29,7 +30,7 @@ type processor struct {
 	Processor
 	builder command.Builder
 	ack     acknowledger.Acknowledger
-	log     logr.Logger
+	log     *slog.Logger
 	mu      sync.Mutex
 	cmd     *exec.Cmd
 }
@@ -47,9 +48,12 @@ func (p *processor) Process(d delivery.Delivery) error {
 		p.cmd = nil
 	}()
 	if err != nil {
-		d.Nack(true)
+		if nackErr := d.Nack(true); nackErr != nil {
+			return NewAcknowledgmentError(nackErr)
+		}
 		return NewCreateCommandError(err)
 	}
+	defer closeExtraFiles(p.cmd)
 
 	start := time.Now()
 	exitCode := p.run()
@@ -71,6 +75,8 @@ func (p *processor) run() int {
 	p.log.Info("Processing message...")
 	defer p.log.Info("Processed!")
 
+	isolate(p.cmd)
+
 	var out []byte
 	var err error
 	capture := p.cmd.Stdout == nil && p.cmd.Stderr == nil
@@ -83,9 +89,9 @@ func (p *processor) run() int {
 
 	if err != nil {
 		p.log.Info("Failed. Check error log for details.")
-		p.log.Errorf("Error: %s\n", err)
+		p.log.Error(fmt.Sprintf("Error: %s\n", err))
 		if capture {
-			p.log.Errorf("Failed: %s", string(out))
+			p.log.Error(fmt.Sprintf("Failed: %s", string(out)))
 		}
 
 		return exitCode(err)
@@ -95,11 +101,17 @@ func (p *processor) run() int {
 }
 
 func exitCode(err error) int {
-	if exitErr, ok := err.(*exec.ExitError); ok {
-		if status, ok := exitErr.Sys().(syscall.WaitStatus); ok {
-			return status.ExitStatus()
-		}
+	if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
+		return exitErr.ExitCode()
 	}
 
 	return 1
+}
+
+// closeExtraFiles releases the files handed over to the command. Without this, each message would leak a file descriptor
+// and the metadata writer would be stuck if the command did not read its input.
+func closeExtraFiles(cmd *exec.Cmd) {
+	for _, f := range cmd.ExtraFiles {
+		_ = f.Close()
+	}
 }

@@ -1,7 +1,11 @@
+version: 2
+
 project_name: rabbitmq-cli-consumer
 
 builds:
   - binary: rabbitmq-cli-consumer
+    env:
+      - CGO_ENABLED=0
     goos:
       - windows
       - darwin
@@ -9,11 +13,11 @@ builds:
 
 release:
   github:
-    owner: corvus-ch
+    owner: babs
     name: rabbitmq-cli-consumer
 
-archive:
-  files:
+archives:
+  - files:
       - LICENSE
       - README.md
       - example.conf

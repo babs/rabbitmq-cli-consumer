@@ -6,23 +6,23 @@ import (
 	"testing"
 	"time"
 
-	log "github.com/corvus-ch/logr/buffered"
 	"github.com/babs/rabbitmq-cli-consumer/consumer"
 	"github.com/babs/rabbitmq-cli-consumer/delivery"
-	"github.com/streadway/amqp"
+	"github.com/babs/rabbitmq-cli-consumer/internal/logtest"
+	amqp "github.com/rabbitmq/amqp091-go"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 )
 
 func TestConsumer_Close(t *testing.T) {
 	t.Run("no connection", func(t *testing.T) {
-		c := consumer.New(nil, nil, nil, log.New(0))
+		c := consumer.New(nil, nil, nil, logtest.Discard())
 		assert.Nil(t, c.Close())
 	})
 	t.Run("with connection", func(t *testing.T) {
 		conn := new(TestConnection)
 		conn.On("Close").Once().Return(nil)
-		c := consumer.New(conn, nil, nil, log.New(0))
+		c := consumer.New(conn, nil, nil, logtest.Discard())
 		assert.Nil(t, c.Close())
 		conn.AssertExpectations(t)
 	})
@@ -30,7 +30,7 @@ func TestConsumer_Close(t *testing.T) {
 		err := fmt.Errorf("close error")
 		conn := new(TestConnection)
 		conn.On("Close").Once().Return(err)
-		c := consumer.New(conn, nil, nil, log.New(0))
+		c := consumer.New(conn, nil, nil, logtest.Discard())
 		assert.Equal(t, err, c.Close())
 		conn.AssertExpectations(t)
 	})
@@ -45,7 +45,7 @@ func testConsumerCancel(t *testing.T, err error) {
 		close(msgs)
 	})
 	ctx, cancel := context.WithCancel(context.Background())
-	c := consumer.New(nil, ch, nil, log.New(0))
+	c := consumer.New(nil, ch, nil, logtest.Discard())
 	c.Queue = "queue"
 	c.Tag = t.Name()
 	go func() {

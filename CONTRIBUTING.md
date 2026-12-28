@@ -17,7 +17,6 @@ rules are obliged:
 
 * The bug must be reproduced by adding a test for it.
 * All tests must pass
-* [CodeClimate] should not find any new issues.
+* The CI checks (tests, `golangci-lint` and `govulncheck`) must pass.
 
-[CodeClimate]: https://codeclimate.com/github/corvus-ch/rabbitmq-cli-consumer
-[issues]: https://github.com/corvus-ch/rabbitmq-cli-consumer/issues
+[issues]: https://github.com/babs/rabbitmq-cli-consumer/issues

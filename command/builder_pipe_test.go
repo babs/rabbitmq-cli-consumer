@@ -1,12 +1,16 @@
 package command_test
 
 import (
-	"io/ioutil"
+	"encoding/json"
+	"io"
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/babs/rabbitmq-cli-consumer/command"
+	"github.com/babs/rabbitmq-cli-consumer/delivery"
+	amqp "github.com/rabbitmq/amqp091-go"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -37,14 +41,45 @@ func TestPipeBuilder_GetCommand(t *testing.T) {
 			cmd := createAndAssertCommand(t, b, []byte(test.name))
 			assert.Equal(t, strings.Split(test.name, " "), cmd.Args)
 			assert.NotNil(t, cmd.Stdin)
-			input, _ := ioutil.ReadAll(cmd.Stdin)
+			input, _ := io.ReadAll(cmd.Stdin)
 			assert.Equal(t, test.name, string(input))
 			assert.NotNil(t, cmd.ExtraFiles)
-			metadata, _ := ioutil.ReadAll(cmd.ExtraFiles[0])
+			metadata, _ := io.ReadAll(cmd.ExtraFiles[0])
 			assert.Equal(t, emptyPropertiesString, string(metadata))
 			assert.Equal(t, os.Environ(), cmd.Env)
 			assertWriter(t, ib, cmd.Stdout, test.capture)
 			assertWriter(t, eb, cmd.Stderr, test.capture)
 		})
+	}
+}
+
+// TestPipeBuilder_LargeMetadata ensures metadata exceeding the capacity of the pipe does not block.
+func TestPipeBuilder_LargeMetadata(t *testing.T) {
+	b, _, _ := createAndAssertBuilder(t, &command.PipeBuilder{}, "large", false)
+	value := strings.Repeat("x", 1024*1024)
+	done := make(chan *os.File, 1)
+	go func() {
+		cmd, err := b.GetCommand(delivery.Properties{Headers: amqp.Table{"large": value}}, delivery.Info{}, nil)
+		if err != nil {
+			t.Errorf("failed to create command: %v", err)
+			close(done)
+			return
+		}
+		done <- cmd.ExtraFiles[0]
+	}()
+
+	select {
+	case f := <-done:
+		if f == nil {
+			return
+		}
+		defer func() { _ = f.Close() }()
+		var metadata struct {
+			Properties delivery.Properties `json:"properties"`
+		}
+		assert.NoError(t, json.NewDecoder(f).Decode(&metadata))
+		assert.Equal(t, value, metadata.Properties.Headers["large"])
+	case <-time.After(5 * time.Second):
+		t.Fatal("creating the command blocks")
 	}
 }
